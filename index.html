@@ -1,0 +1,223 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Realme QR Scanner</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      min-height: 100vh;
+      background: #f1f5f9;
+      font-family: Arial, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 420px;
+      background: white;
+      padding: 25px;
+      border-radius: 18px;
+      text-align: center;
+    }
+
+    h2 { color: #1e293b; }
+
+    p { color: #64748b; }
+
+    button {
+      width: 100%;
+      padding: 16px;
+      margin-top: 15px;
+      border: none;
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: bold;
+      color: white;
+      background: #2563eb;
+    }
+
+    #stopBtn { background: #dc2626; }
+
+    #reader {
+      width: 100%;
+      margin-top: 20px;
+    }
+
+    .hidden { display: none; }
+
+    .status {
+      margin-top: 15px;
+      padding: 12px;
+      background: #dbeafe;
+      border-radius: 8px;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <div id="home">
+    <div style="font-size:60px">📷</div>
+    <h2>REALME QR SCANNER</h2>
+    <p>Scan a QR code to open its website.</p>
+    <button onclick="startScanner()">SCAN QR CODE</button>
+  </div>
+
+  <div id="scanner" class="hidden">
+    <h2>SCAN QR CODE</h2>
+    <p>Place the QR code inside the camera frame.</p>
+
+    <div id="reader"></div>
+
+    <div id="status" class="status">
+      Preparing camera...
+    </div>
+
+    <button id="stopBtn" onclick="cancelScanner()">
+      CANCEL
+    </button>
+  </div>
+
+</div>
+
+<script>
+
+let qrScanner = null;
+let active = false;
+let starting = false;
+let processing = false;
+
+function showScreen(id) {
+  document.getElementById('home').classList.add('hidden');
+  document.getElementById('scanner').classList.add('hidden');
+  document.getElementById(id).classList.remove('hidden');
+}
+
+async function startScanner() {
+
+  if (starting || active || processing) return;
+
+  if (!/Android/i.test(navigator.userAgent)) {
+    alert('Android phone only.');
+    return;
+  }
+
+  if (!window.isSecureContext ||
+      !navigator.mediaDevices?.getUserMedia) {
+    alert('Camera access requires a supported HTTPS page.');
+    return;
+  }
+
+  if (typeof Html5Qrcode === 'undefined') {
+    alert('QR library not loaded. Check your internet.');
+    return;
+  }
+
+  starting = true;
+  showScreen('scanner');
+
+  const status = document.getElementById('status');
+  status.textContent = 'Opening rear camera...';
+
+  try {
+
+    qrScanner = new Html5Qrcode('reader');
+
+    await qrScanner.start(
+      { facingMode: 'environment' },
+      {
+        fps: 10,
+        qrbox: { width: 250, height: 250 }
+      },
+      handleScan,
+      () => {}
+    );
+
+    active = true;
+    status.textContent = 'Camera ready. Scan QR code.';
+
+  } catch (error) {
+
+    await stopCamera();
+
+    status.textContent =
+      'Camera error: ' +
+      (error?.message || error?.name || String(error));
+
+  } finally {
+    starting = false;
+  }
+}
+
+async function handleScan(decodedText) {
+
+  if (processing) return;
+
+  processing = true;
+
+  await stopCamera();
+
+  try {
+
+    const url = new URL(decodedText.trim());
+
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new Error('Invalid website URL.');
+    }
+
+    // Open the scanned website
+    window.location.href = url.href;
+
+  } catch (error) {
+
+    showScreen('home');
+    alert(error.message || 'Invalid QR code.');
+
+    processing = false;
+  }
+}
+
+async function stopCamera() {
+
+  if (!qrScanner) return;
+
+  try {
+    if (active) await qrScanner.stop();
+    await qrScanner.clear();
+  } catch (error) {
+    console.error(error);
+  }
+
+  qrScanner = null;
+  active = false;
+}
+
+async function cancelScanner() {
+
+  if (processing) return;
+
+  await stopCamera();
+
+  processing = false;
+  starting = false;
+
+  showScreen('home');
+}
+
+</script>
+
+</body>
+</html>
