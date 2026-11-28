@@ -257,7 +257,12 @@ async function startScanner() {
         qrbox: { width: 250, height: 250 }
       },
       handleScan,
-      () => {}
+      () => {
+        currentEmployee = {
+        employeeId: result.employeeId,
+        fullName: result.fullName
+      };
+      }
     );
 
     active = true;
