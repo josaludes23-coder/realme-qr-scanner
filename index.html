@@ -336,8 +336,37 @@ async function handleScan(decodedText) {
 
     setAttendanceStatus('Employee verified. Select TIME IN or TIME OUT.');
 
-    showScreen('employee');
+    showScreen('employee'); 
+currentEmployee = {
+  employeeId: result.employeeId,
+  fullName: result.fullName
+};
 
+document.getElementById('employeeId').textContent =
+  currentEmployee.employeeId;
+
+document.getElementById('fullName').textContent =
+  currentEmployee.fullName;
+
+const timeInBtn = document.getElementById('timeInBtn');
+const timeOutBtn = document.getElementById('timeOutBtn');
+
+timeInBtn.classList.add('hidden');
+timeOutBtn.classList.add('hidden');
+
+if (!result.timeInRecorded) {
+  timeInBtn.classList.remove('hidden');
+  setAttendanceStatus('Ready to record TIME IN.');
+
+} else if (!result.timeOutRecorded) {
+  timeOutBtn.classList.remove('hidden');
+  setAttendanceStatus('TIME IN already recorded. Ready for TIME OUT.');
+
+} else {
+  setAttendanceStatus('Attendance completed for today. Both TIME IN and TIME OUT are recorded.');
+}
+
+showScreen('employee');
   } catch (error) {
     showScreen('home');
     alert(error.message || 'Unable to read this QR code.');
@@ -378,9 +407,16 @@ async function recordAttendance(type) {
     }
 
     if (type === 'OUT') {
-      document.getElementById('timeInBtn').classList.add('hidden');
-      document.getElementById('timeOutBtn').classList.add('hidden');
-      document.getElementById('anotherBtn').disabled = false;
+     setAttendanceStatus(
+  result.message + ' Timestamp: ' + result.timestamp
+);
+
+// Return to the main scanner screen after saving.
+setTimeout(() => {
+  currentEmployee = null;
+  showScreen('home');
+}, 1800);
+
     }
 
   } catch (error) {
