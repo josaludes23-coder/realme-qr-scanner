@@ -1,9 +1,9 @@
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Realme QR Scanner</title>
+  <title>Realme QR Attendance Scanner</title>
 
   <script src="https://unpkg.com/html5-qrcode"></script>
 
@@ -28,10 +28,10 @@
       padding: 25px;
       border-radius: 18px;
       text-align: center;
+      box-shadow: 0 5px 20px rgba(0,0,0,.06);
     }
 
     h2 { color: #1e293b; }
-
     p { color: #64748b; }
 
     button {
@@ -44,9 +44,18 @@
       font-weight: bold;
       color: white;
       background: #2563eb;
+      cursor: pointer;
     }
 
+    button:disabled {
+      opacity: .55;
+      cursor: not-allowed;
+    }
+
+    #timeInBtn { background: #16a34a; }
+    #timeOutBtn { background: #ea580c; }
     #stopBtn { background: #dc2626; }
+    #anotherBtn { background: #475569; }
 
     #reader {
       width: 100%;
@@ -61,6 +70,24 @@
       background: #dbeafe;
       border-radius: 8px;
       overflow-wrap: anywhere;
+      color: #1e40af;
+    }
+
+    .employee-card {
+      margin-top: 20px;
+      padding: 18px;
+      background: #f1f5f9;
+      border-radius: 12px;
+      text-align: left;
+    }
+
+    .employee-card p {
+      margin: 9px 0;
+      color: #334155;
+    }
+
+    .employee-card strong {
+      color: #0f172a;
     }
   </style>
 </head>
@@ -71,14 +98,14 @@
 
   <div id="home">
     <div style="font-size:60px">📷</div>
-    <h2>REALME QR SCANNER</h2>
-    <p>Scan a QR code to open its website.</p>
-    <button onclick="startScanner()">SCAN QR CODE</button>
+    <h2>REALME QR ATTENDANCE</h2>
+    <p>Scan your employee QR code to record attendance.</p>
+    <button onclick="startScanner()">SCAN EMPLOYEE QR CODE</button>
   </div>
 
   <div id="scanner" class="hidden">
     <h2>SCAN QR CODE</h2>
-    <p>Place the QR code inside the camera frame.</p>
+    <p>Place the employee QR code inside the camera frame.</p>
 
     <div id="reader"></div>
 
@@ -86,28 +113,116 @@
       Preparing camera...
     </div>
 
-    <button id="stopBtn" onclick="cancelScanner()">
-      CANCEL
+    <button id="stopBtn" onclick="cancelScanner()">CANCEL</button>
+  </div>
+
+  <div id="employee" class="hidden">
+    <div style="font-size:50px">👤</div>
+    <h2>EMPLOYEE VERIFIED</h2>
+
+    <div class="employee-card">
+      <p><strong>Employee ID:</strong> <span id="employeeId"></span></p>
+      <p><strong>Full Name:</strong> <span id="fullName"></span></p>
+    </div>
+
+    <div id="attendanceStatus" class="status">
+      Select your attendance action.
+    </div>
+
+    <button id="timeInBtn" onclick="recordAttendance('IN')">
+      TIME IN
+    </button>
+
+    <button id="timeOutBtn" onclick="recordAttendance('OUT')">
+      TIME OUT
+    </button>
+
+    <button id="anotherBtn" onclick="scanAnother()">
+      SCAN ANOTHER EMPLOYEE
     </button>
   </div>
 
 </div>
 
 <script>
+const API_URL =
+  'https://script.google.com/macros/s/AKfycbzrKnbWj51YGSEyKqAN8xJJ7oXMdmu1vO7cEmyxlvW4oUaRi-iCrv2vgSzlx5Ap_8Xi/exec';
+
+const EMPLOYEE_NAME_PARAMETER = 'entry.1857206579';
 
 let qrScanner = null;
 let active = false;
 let starting = false;
 let processing = false;
+let currentEmployee = null;
 
 function showScreen(id) {
   document.getElementById('home').classList.add('hidden');
   document.getElementById('scanner').classList.add('hidden');
+  document.getElementById('employee').classList.add('hidden');
   document.getElementById(id).classList.remove('hidden');
 }
 
-async function startScanner() {
+function setAttendanceStatus(message) {
+  document.getElementById('attendanceStatus').textContent = message;
+}
 
+function setButtonsDisabled(disabled) {
+  document.getElementById('timeInBtn').disabled = disabled;
+  document.getElementById('timeOutBtn').disabled = disabled;
+  document.getElementById('anotherBtn').disabled = disabled;
+}
+
+// Communicate with Apps Script using JSONP.
+function apiCall(parameters) {
+  return new Promise((resolve, reject) => {
+    const callbackName =
+      'qrCallback_' + Date.now() + '_' +
+      Math.floor(Math.random() * 100000);
+
+    const script = document.createElement('script');
+    const query = new URLSearchParams({
+      ...parameters,
+      callback: callbackName
+    });
+
+    let finished = false;
+
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+
+      clearTimeout(timeout);
+      script.remove();
+
+      try {
+        delete window[callbackName];
+      } catch (error) {
+        window[callbackName] = undefined;
+      }
+    };
+
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('The server did not respond. Please try again.'));
+    }, 20000);
+
+    window[callbackName] = (result) => {
+      cleanup();
+      resolve(result);
+    };
+
+    script.onerror = () => {
+      cleanup();
+      reject(new Error('Could not connect to the attendance server.'));
+    };
+
+    script.src = API_URL + '?' + query.toString();
+    document.body.appendChild(script);
+  });
+}
+
+async function startScanner() {
   if (starting || active || processing) return;
 
   if (!/Android/i.test(navigator.userAgent)) {
@@ -133,7 +248,6 @@ async function startScanner() {
   status.textContent = 'Opening rear camera...';
 
   try {
-
     qrScanner = new Html5Qrcode('reader');
 
     await qrScanner.start(
@@ -147,10 +261,9 @@ async function startScanner() {
     );
 
     active = true;
-    status.textContent = 'Camera ready. Scan QR code.';
+    status.textContent = 'Camera ready. Scan employee QR code.';
 
   } catch (error) {
-
     await stopCamera();
 
     status.textContent =
@@ -163,7 +276,6 @@ async function startScanner() {
 }
 
 async function handleScan(decodedText) {
-
   if (processing) return;
 
   processing = true;
@@ -171,27 +283,113 @@ async function handleScan(decodedText) {
   await stopCamera();
 
   try {
-
     const url = new URL(decodedText.trim());
 
     if (!['http:', 'https:'].includes(url.protocol)) {
-      throw new Error('Invalid website URL.');
+      throw new Error('Invalid QR code URL.');
     }
 
-    // Open the scanned website
-    window.location.href = url.href;
+    // Read the employee name from the Google Forms QR URL.
+    const scannedName =
+      url.searchParams.get(EMPLOYEE_NAME_PARAMETER);
+
+    if (!scannedName || !scannedName.trim()) {
+      throw new Error(
+        'Employee name was not found in this QR code. ' +
+        'Please check the QR code.'
+      );
+    }
+
+    document.getElementById('status').textContent =
+      'Verifying employee...';
+
+    const result = await apiCall({
+      action: 'lookup',
+      name: scannedName.trim()
+    });
+
+    if (!result || !result.success) {
+      throw new Error(result?.message || 'Employee verification failed.');
+    }
+
+    currentEmployee = {
+      employeeId: result.employeeId,
+      fullName: result.fullName
+    };
+
+    document.getElementById('employeeId').textContent =
+      currentEmployee.employeeId;
+
+    document.getElementById('fullName').textContent =
+      currentEmployee.fullName;
+
+    document.getElementById('timeInBtn').classList.remove('hidden');
+    document.getElementById('timeOutBtn').classList.remove('hidden');
+
+    document.getElementById('timeInBtn').disabled = false;
+    document.getElementById('timeOutBtn').disabled = false;
+
+    setAttendanceStatus('Employee verified. Select TIME IN or TIME OUT.');
+
+    showScreen('employee');
 
   } catch (error) {
-
     showScreen('home');
-    alert(error.message || 'Invalid QR code.');
+    alert(error.message || 'Unable to read this QR code.');
 
+  } finally {
+    processing = false;
+  }
+}
+
+async function recordAttendance(type) {
+  if (!currentEmployee || processing) return;
+
+  processing = true;
+  setButtonsDisabled(true);
+
+  setAttendanceStatus('Saving attendance. Please wait...');
+
+  try {
+    const result = await apiCall({
+      action: 'attendance',
+      employeeId: currentEmployee.employeeId,
+      name: currentEmployee.fullName,
+      type: type
+    });
+
+    if (!result || !result.success) {
+      throw new Error(result?.message || 'Attendance was not saved.');
+    }
+
+    setAttendanceStatus(
+      result.message + ' Timestamp: ' + result.timestamp
+    );
+
+    if (type === 'IN') {
+      document.getElementById('timeInBtn').classList.add('hidden');
+      document.getElementById('timeOutBtn').disabled = false;
+      document.getElementById('anotherBtn').disabled = false;
+    }
+
+    if (type === 'OUT') {
+      document.getElementById('timeInBtn').classList.add('hidden');
+      document.getElementById('timeOutBtn').classList.add('hidden');
+      document.getElementById('anotherBtn').disabled = false;
+    }
+
+  } catch (error) {
+    setAttendanceStatus(error.message || 'Attendance could not be saved.');
+    document.getElementById('timeInBtn').disabled = false;
+    document.getElementById('timeOutBtn').disabled = false;
+    document.getElementById('anotherBtn').disabled = false;
+
+  } finally {
     processing = false;
   }
 }
 
 async function stopCamera() {
-
   if (!qrScanner) return;
 
   try {
@@ -206,17 +404,28 @@ async function stopCamera() {
 }
 
 async function cancelScanner() {
-
   if (processing) return;
 
   await stopCamera();
 
-  processing = false;
   starting = false;
-
   showScreen('home');
 }
 
+async function scanAnother() {
+  if (processing) return;
+
+  currentEmployee = null;
+
+  document.getElementById('timeInBtn').classList.remove('hidden');
+  document.getElementById('timeOutBtn').classList.remove('hidden');
+
+  document.getElementById('timeInBtn').disabled = false;
+  document.getElementById('timeOutBtn').disabled = false;
+  document.getElementById('anotherBtn').disabled = false;
+
+  showScreen('home');
+}
 </script>
 
 </body>
