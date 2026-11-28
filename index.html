@@ -62,7 +62,7 @@
       margin-top: 20px;
     }
 
-    .hidden { display: none; }
+    .hidden { display: none !important; }
 
     .status {
       margin-top: 15px;
@@ -109,9 +109,7 @@
 
     <div id="reader"></div>
 
-    <div id="status" class="status">
-      Preparing camera...
-    </div>
+    <div id="status" class="status">Preparing camera...</div>
 
     <button id="stopBtn" onclick="cancelScanner()">CANCEL</button>
   </div>
@@ -126,18 +124,21 @@
     </div>
 
     <div id="attendanceStatus" class="status">
-      Select your attendance action.
+      Checking attendance...
     </div>
 
-    <button id="timeInBtn" onclick="recordAttendance('IN')">
+    <button id="timeInBtn" class="hidden"
+      onclick="recordAttendance('IN')">
       TIME IN
     </button>
 
-    <button id="timeOutBtn" onclick="recordAttendance('OUT')">
+    <button id="timeOutBtn" class="hidden"
+      onclick="recordAttendance('OUT')">
       TIME OUT
     </button>
 
-    <button id="anotherBtn" onclick="scanAnother()">
+    <button id="anotherBtn" class="hidden"
+      onclick="scanAnother()">
       SCAN ANOTHER EMPLOYEE
     </button>
   </div>
@@ -157,9 +158,10 @@ let processing = false;
 let currentEmployee = null;
 
 function showScreen(id) {
-  document.getElementById('home').classList.add('hidden');
-  document.getElementById('scanner').classList.add('hidden');
-  document.getElementById('employee').classList.add('hidden');
+  ['home', 'scanner', 'employee'].forEach(screen => {
+    document.getElementById(screen).classList.add('hidden');
+  });
+
   document.getElementById(id).classList.remove('hidden');
 }
 
@@ -167,10 +169,20 @@ function setAttendanceStatus(message) {
   document.getElementById('attendanceStatus').textContent = message;
 }
 
-function setButtonsDisabled(disabled) {
-  document.getElementById('timeInBtn').disabled = disabled;
-  document.getElementById('timeOutBtn').disabled = disabled;
-  document.getElementById('anotherBtn').disabled = disabled;
+function resetEmployeeButtons() {
+  ['timeInBtn', 'timeOutBtn', 'anotherBtn'].forEach(id => {
+    const button = document.getElementById(id);
+    button.classList.add('hidden');
+    button.disabled = false;
+  });
+}
+
+function returnHomeAfterSaving() {
+  setTimeout(() => {
+    currentEmployee = null;
+    resetEmployeeButtons();
+    showScreen('home');
+  }, 1800);
 }
 
 // Communicate with Apps Script using JSONP.
@@ -188,10 +200,14 @@ function apiCall(parameters) {
 
     let finished = false;
 
-    const cleanup = () => {
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('Server did not respond. Please try again.'));
+    }, 20000);
+
+    function cleanup() {
       if (finished) return;
       finished = true;
-
       clearTimeout(timeout);
       script.remove();
 
@@ -200,14 +216,9 @@ function apiCall(parameters) {
       } catch (error) {
         window[callbackName] = undefined;
       }
-    };
+    }
 
-    const timeout = setTimeout(() => {
-      cleanup();
-      reject(new Error('The server did not respond. Please try again.'));
-    }, 20000);
-
-    window[callbackName] = (result) => {
+    window[callbackName] = result => {
       cleanup();
       resolve(result);
     };
@@ -257,12 +268,7 @@ async function startScanner() {
         qrbox: { width: 250, height: 250 }
       },
       handleScan,
-      () => {
-        currentEmployee = {
-        employeeId: result.employeeId,
-        fullName: result.fullName
-      };
-      }
+      () => {}
     );
 
     active = true;
@@ -284,7 +290,6 @@ async function handleScan(decodedText) {
   if (processing) return;
 
   processing = true;
-
   await stopCamera();
 
   try {
@@ -294,15 +299,11 @@ async function handleScan(decodedText) {
       throw new Error('Invalid QR code URL.');
     }
 
-    // Read the employee name from the Google Forms QR URL.
     const scannedName =
       url.searchParams.get(EMPLOYEE_NAME_PARAMETER);
 
     if (!scannedName || !scannedName.trim()) {
-      throw new Error(
-        'Employee name was not found in this QR code. ' +
-        'Please check the QR code.'
-      );
+      throw new Error('Employee name was not found in this QR code.');
     }
 
     document.getElementById('status').textContent =
@@ -328,45 +329,26 @@ async function handleScan(decodedText) {
     document.getElementById('fullName').textContent =
       currentEmployee.fullName;
 
-    document.getElementById('timeInBtn').classList.remove('hidden');
-    document.getElementById('timeOutBtn').classList.remove('hidden');
+    resetEmployeeButtons();
 
-    document.getElementById('timeInBtn').disabled = false;
-    document.getElementById('timeOutBtn').disabled = false;
+    if (!result.timeInRecorded) {
+      document.getElementById('timeInBtn').classList.remove('hidden');
+      setAttendanceStatus('Ready to record TIME IN.');
 
-    setAttendanceStatus('Employee verified. Select TIME IN or TIME OUT.');
+    } else if (!result.timeOutRecorded) {
+      document.getElementById('timeOutBtn').classList.remove('hidden');
+      setAttendanceStatus('TIME IN already recorded. Ready for TIME OUT.');
 
-    showScreen('employee'); 
-currentEmployee = {
-  employeeId: result.employeeId,
-  fullName: result.fullName
-};
+    } else {
+      setAttendanceStatus(
+        'Attendance completed for today. Both TIME IN and TIME OUT are recorded.'
+      );
 
-document.getElementById('employeeId').textContent =
-  currentEmployee.employeeId;
+      document.getElementById('anotherBtn').classList.remove('hidden');
+    }
 
-document.getElementById('fullName').textContent =
-  currentEmployee.fullName;
+    showScreen('employee');
 
-const timeInBtn = document.getElementById('timeInBtn');
-const timeOutBtn = document.getElementById('timeOutBtn');
-
-timeInBtn.classList.add('hidden');
-timeOutBtn.classList.add('hidden');
-
-if (!result.timeInRecorded) {
-  timeInBtn.classList.remove('hidden');
-  setAttendanceStatus('Ready to record TIME IN.');
-
-} else if (!result.timeOutRecorded) {
-  timeOutBtn.classList.remove('hidden');
-  setAttendanceStatus('TIME IN already recorded. Ready for TIME OUT.');
-
-} else {
-  setAttendanceStatus('Attendance completed for today. Both TIME IN and TIME OUT are recorded.');
-}
-
-showScreen('employee');
   } catch (error) {
     showScreen('home');
     alert(error.message || 'Unable to read this QR code.');
@@ -380,7 +362,10 @@ async function recordAttendance(type) {
   if (!currentEmployee || processing) return;
 
   processing = true;
-  setButtonsDisabled(true);
+
+  document.getElementById('timeInBtn').disabled = true;
+  document.getElementById('timeOutBtn').disabled = true;
+  document.getElementById('anotherBtn').disabled = true;
 
   setAttendanceStatus('Saving attendance. Please wait...');
 
@@ -400,27 +385,11 @@ async function recordAttendance(type) {
       result.message + ' Timestamp: ' + result.timestamp
     );
 
-    if (type === 'IN') {
-      document.getElementById('timeInBtn').classList.add('hidden');
-      document.getElementById('timeOutBtn').disabled = false;
-      document.getElementById('anotherBtn').disabled = false;
-    }
-
-    if (type === 'OUT') {
-     setAttendanceStatus(
-  result.message + ' Timestamp: ' + result.timestamp
-);
-
-// Return to the main scanner screen after saving.
-setTimeout(() => {
-  currentEmployee = null;
-  showScreen('home');
-}, 1800);
-
-    }
+    returnHomeAfterSaving();
 
   } catch (error) {
     setAttendanceStatus(error.message || 'Attendance could not be saved.');
+
     document.getElementById('timeInBtn').disabled = false;
     document.getElementById('timeOutBtn').disabled = false;
     document.getElementById('anotherBtn').disabled = false;
@@ -434,8 +403,12 @@ async function stopCamera() {
   if (!qrScanner) return;
 
   try {
-    if (active) await qrScanner.stop();
+    if (active) {
+      await qrScanner.stop();
+    }
+
     await qrScanner.clear();
+
   } catch (error) {
     console.error(error);
   }
@@ -450,21 +423,16 @@ async function cancelScanner() {
   await stopCamera();
 
   starting = false;
+  currentEmployee = null;
+
   showScreen('home');
 }
 
-async function scanAnother() {
+function scanAnother() {
   if (processing) return;
 
   currentEmployee = null;
-
-  document.getElementById('timeInBtn').classList.remove('hidden');
-  document.getElementById('timeOutBtn').classList.remove('hidden');
-
-  document.getElementById('timeInBtn').disabled = false;
-  document.getElementById('timeOutBtn').disabled = false;
-  document.getElementById('anotherBtn').disabled = false;
-
+  resetEmployeeButtons();
   showScreen('home');
 }
 </script>
